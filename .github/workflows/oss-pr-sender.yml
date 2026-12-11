@@ -1,0 +1,65 @@
+name: Reviewed OSS PR sender
+on:
+  schedule:
+    - cron: '7,22,37,52 5-20 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish one due reviewed PR (otherwise verify evidence only)
+        type: boolean
+        default: false
+      check_batch:
+        description: Optional batch for read-only live checks
+        type: string
+        default: ''
+concurrency:
+  group: reviewed-oss-pr-sender
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+jobs:
+  send:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: oss-contributions
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: KristofersJurevics/side-income
+          token: ${{ secrets.OSS_SENDER_TOKEN }}
+          sparse-checkout: oss-contributions
+      - name: Validate or publish a reviewed commit
+        id: sender
+        env:
+          GH_TOKEN: ${{ secrets.OSS_SENDER_TOKEN }}
+          OSS_CLOUD_SENDER: '1'
+          PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+          CHECK_BATCH: ${{ inputs.check_batch }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          args = ['python3', 'scripts/cloud_sender.py']
+          if os.environ.get('CHECK_BATCH'):
+              args += ['--check-batch', os.environ['CHECK_BATCH']]
+          elif os.environ.get('PUBLISH') == 'true':
+              args.append('--publish')
+          subprocess.run(args, check=True)
+          PY
+      - name: Persist status only
+        if: always()
+        run: python3 scripts/persist_cloud_sender.py
+      - name: Disable polling when no queued work remains
+        if: github.event_name == 'schedule' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          rows = json.loads(pathlib.Path('data/sender_queue.json').read_text())['jobs']
+          pending = any(json.loads((pathlib.Path('data/batch') / r['batch'] / 'submission_status.json').read_text())['state'] in {'queued','waiting','deferred'} for r in rows)
+          if not pending:
+              subprocess.run(['gh','workflow','disable','oss-pr-sender.yml','--repo','KristofersJurevics/oss-pr-sender'], check=True)
+          PY
