@@ -1,11 +1,15 @@
 name: Reviewed OSS PR sender
 on:
   schedule:
-    - cron: '7,22,37,52 5-20 * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       publish:
         description: Publish one due reviewed PR (otherwise verify evidence only)
+        type: boolean
+        default: false
+      replan:
+        description: Refresh pending randomized slots without publishing
         type: boolean
         default: false
       check_batch:
@@ -38,12 +42,15 @@ jobs:
           OSS_CLOUD_SENDER: '1'
           PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
           CHECK_BATCH: ${{ inputs.check_batch }}
+          REPLAN: ${{ inputs.replan }}
         run: |
           python3 - <<'PY'
           import os, subprocess
           args = ['python3', 'scripts/cloud_sender.py']
           if os.environ.get('CHECK_BATCH'):
               args += ['--check-batch', os.environ['CHECK_BATCH']]
+          elif os.environ.get('REPLAN') == 'true':
+              args.append('--replan')
           elif os.environ.get('PUBLISH') == 'true':
               args.append('--publish')
           subprocess.run(args, check=True)
